@@ -1,8 +1,6 @@
 # OHS weather station node (STM32 Radio Node Mini)
 
-ChibiOS firmware for an OHS weather station node. It reads a Halisense UWS-SDTHAIR
-weather station over RS485 (Modbus RTU) and sends the readings over RFM69 (868 MHz)
-to the OHS gateway. The gateway forwards them to MQTT and Home Assistant.
+Weather station node firmware for the [Open Home Security](https://openhomesecurity.blogspot.com/) alarm system. Built for an STM32F103 ("STM32 Radio Node Mini") board with an RFM69HCW 868 MHz radio, it reads a Halisense UWS-SDTHAIR weather station over RS485 (Modbus RTU) and sends the readings to the OHS gateway, which forwards them to MQTT and Home Assistant.
 
 ## Gateway requirement
 
