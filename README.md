@@ -4,6 +4,30 @@ ChibiOS firmware for an OHS weather station node. It reads a Halisense UWS-SDTHA
 weather station over RS485 (Modbus RTU) and sends the readings over RFM69 (868 MHz)
 to the OHS gateway. The gateway forwards them to MQTT and Home Assistant.
 
+## Gateway requirement
+
+Most features need the modified OHS gateway, not the upstream one:
+[p2baron/OHS_2-gateway](https://github.com/p2baron/OHS_2-gateway), branch `master`
+at `ac68a91` or later. The upstream gateway ([vysocan/OHS_2-gateway](https://github.com/vysocan/OHS_2-gateway))
+does not have the pieces listed below.
+
+| Feature | Upstream gateway | Modified gateway |
+|---|---|---|
+| Registration, ping and sensor values (temperature, humidity, pressure, illuminance, wind speed, wind direction, rain total) | Expected to work | Works |
+| Weather sensor names, units and Home Assistant entities for `w`, `d`, `r`, `k`, `l`, `g` | Not defined | Defined (commit `8df436f`) |
+| Clock: hourly time beacon to the node (`T` packet) | Not sent | Sent (`64ad1d3`) |
+| Clock: DST offset applied to the beacon | DST month off by one | Fixed (`c0e7266`) |
+| Rain 24 h and 72 h (need a synced clock) | Stay 0 | Work once the beacon arrives |
+| Rain reset switch in Home Assistant (output `y`, number 10) | Not available | Available (`68b683d`) |
+| Rain reset state reported back by the node (`O` packet) | Ignored | Shown in Home Assistant (`68b683d`) |
+| Rain reset command from Home Assistant to the node (`I` packet) | Not sent | Sent (`68b683d`, `ohs_th_mqtt_sub.h`) |
+| Node group and name kept after a node reboot (gateway sends `R` back) | Not done | Done (`8df436f`) |
+
+The upstream gateway has no `T` beacon sender, no `O` handler and no `I` command path,
+so on upstream the clock never syncs and the rain reset switch does nothing.
+
+This table is from reading the code. It has not been tested against the upstream gateway.
+
 Sensors and functions sent to the gateway:
 
 | Element | Function | Source |
