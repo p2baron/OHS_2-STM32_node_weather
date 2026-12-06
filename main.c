@@ -29,7 +29,9 @@
 #include "secrets.h"   /* RADIO_KEY (16 chars), git-ignored. See secrets.h.example */
 #endif
 
-#define CONSOLE (BaseSequentialStream *)&SD2
+#define CONSOLE (BaseSequentialStream *)&SD1   // USART1: PA9 (TX), PA10 (RX)
+// Debug line, printed only when its group in config.h is 1
+#define DBG_LOG(group, ...) do { if (group) chprintf(CONSOLE, __VA_ARGS__); } while (0)
 
 typedef union {
   float   val;
@@ -167,8 +169,8 @@ static void settingsSave(void) {
   img.magic = SETTINGS_MAGIC;
   memcpy(img.regs, regs, sizeof(regs));
   img.sum = settingsSum(regs, sizeof(regs));
-  if (flashSaveImage(&img)) chprintf(CONSOLE, "settings saved to flash\r\n");
-  else                      chprintf(CONSOLE, "ERROR: settings flash write failed\r\n");
+  if (flashSaveImage(&img)) DBG_LOG(DBG_BOOT, "settings saved to flash\r\n");
+  else                      DBG_LOG(DBG_BOOT, "ERROR: settings flash write failed\r\n");
 }
 
 /*
@@ -187,7 +189,7 @@ static void settingsLoad(void) {
       memcpy(d, s, REG_LEN);
     }
   }
-  chprintf(CONSOLE, "settings restored from flash\r\n");
+  DBG_LOG(DBG_BOOT, "settings restored from flash\r\n");
 }
 
 /*
@@ -200,18 +202,18 @@ static void applyGatewayRecord(const uint8_t *rec) {
     uint8_t *r = &regs[REG_LEN * e];
     if ((r[0] == rec[0]) && (r[1] == rec[1]) && (r[2] == rec[2])) {
       if (memcmp(r, rec, REG_LEN) == 0) {
-        chprintf(CONSOLE, "gateway record %u unchanged\r\n", e);
+        DBG_LOG(DBG_CONF, "gateway record %u unchanged\r\n", e);
         return;
       }
       memcpy(r, rec, REG_LEN);
       r[REG_LEN - 1] = 0;                 // name always terminated
-      chprintf(CONSOLE, "gateway record %u updated: setting 0x%02X%02X, name %s\r\n",
+      DBG_LOG(DBG_CONF, "gateway record %u updated: setting 0x%02X%02X, name %s\r\n",
                e, r[3], r[4], &r[5]);
       settingsSave();
       return;
     }
   }
-  chprintf(CONSOLE, "gateway record for %c-%c-%u not found, ignored\r\n",
+  DBG_LOG(DBG_CONF, "gateway record for %c-%c-%u not found, ignored\r\n",
            rec[0], rec[1], rec[2]);
 }
 
@@ -260,7 +262,7 @@ static void sendConf(uint32_t delayMs) {
     sendToGateway(msgOut, REG_LEN + 1);
     count += REG_LEN;
   }
-  chprintf(CONSOLE, "conf sent\r\n");
+  DBG_LOG(DBG_CONF, "conf sent\r\n");
 }
 
 /*
@@ -318,7 +320,7 @@ static THD_FUNCTION(RadioThread, arg) {
     msg_t resp = chBSemWaitTimeout(&rfm69DataReceived, TIME_INFINITE);
 
     if ((resp == MSG_OK) && (rfm69GetData() == RF69_RSLT_OK)) {
-      chprintf(CONSOLE, "rx from %u, len %u, first byte '%c'\r\n",
+      DBG_LOG(DBG_RADIO, "rx from %u, len %u, first byte '%c'\r\n",
                rfm69Data.senderId, rfm69Data.length, rfm69Data.data[0]);
 
       if ((rfm69Data.data[0] == 'C') && (rfm69Data.data[1] == 1)) {
@@ -334,6 +336,8 @@ static THD_FUNCTION(RadioThread, arg) {
         uint32_t unixSec;
         memcpy(&unixSec, &rfm69Data.data[1], sizeof(unixSec));
         clockSetFromGateway(unixSec);
+        DBG_LOG(DBG_CLOCK, "clock: gateway time %lu, node time %lu\r\n",
+                 (unsigned long)unixSec, (unsigned long)clockNowUnix());
       } else if ((rfm69Data.data[0] == 'I') && (rfm69Data.senderId == GATEWAY_ID) &&
                  (rfm69Data.length >= 6) && (rfm69Data.data[1] == RAIN_RESET_ELEMENT)) {
         // Control: 'I', number, float value. Value 1 = reset the station rain counter.
@@ -358,9 +362,9 @@ int main(void) {
   palSetPadMode(GPIOC, GPIOC_LED, PAL_MODE_OUTPUT_PUSHPULL);
 
   // Console
-  palSetPadMode(GPIOA, GPIOA_TX2, PAL_MODE_STM32_ALTERNATE_PUSHPULL);
-  palSetPadMode(GPIOA, GPIOA_RX2, PAL_MODE_INPUT);
-  sdStart(&SD2, &serialCfg);
+  palSetPadMode(GPIOA, GPIOA_TX1, PAL_MODE_STM32_ALTERNATE_PUSHPULL);
+  palSetPadMode(GPIOA, GPIOA_RX1, PAL_MODE_INPUT);
+  sdStart(&SD1, &serialCfg);
 
   // SPI1 + RFM69 pins
   palSetPadMode(GPIOA, GPIOA_SCK, PAL_MODE_STM32_ALTERNATE_PUSHPULL);
@@ -369,8 +373,8 @@ int main(void) {
   palSetPadMode(GPIOA, GPIOA_SS, PAL_MODE_OUTPUT_PUSHPULL);
   palSetLineMode(LINE_RADIO_INT, PAL_MODE_INPUT);
 
-  chprintf(CONSOLE, "\r\nOHS weather node, radio test, node %u -> gateway %u, net %u\r\n",
-           NODE_ID, GATEWAY_ID, NETWORK_ID);
+  DBG_LOG(DBG_BOOT, "\r\nOHS weather node, node %u -> gateway %u, net %u\r\n",
+          NODE_ID, GATEWAY_ID, NETWORK_ID);
 
   modbusInit();
   spiStart(&SPID1, &spi1cfg);
@@ -379,9 +383,9 @@ int main(void) {
 
 #if defined(RADIO_KEY)
   rfm69Encrypt(RADIO_KEY);
-  chprintf(CONSOLE, "AES encryption enabled\r\n");
+  DBG_LOG(DBG_BOOT, "AES encryption enabled\r\n");
 #else
-  chprintf(CONSOLE, "WARNING: no secrets.h, radio is NOT encrypted\r\n");
+  DBG_LOG(DBG_BOOT, "WARNING: no secrets.h, radio is NOT encrypted\r\n");
 #endif
 
   setDefaultRegs();
@@ -399,13 +403,18 @@ int main(void) {
   const uint32_t pollsPerRadio = RADIO_PERIOD_MS / WS_POLL_MS;
 
   while (true) {
+    // Node time once a minute (every 60 s / WS_POLL_MS passes), so the clock sync can be checked
+    if (pollCount % (60000 / WS_POLL_MS) == 0) {
+      DBG_LOG(DBG_CLOCK, "node time %lu\r\n", (unsigned long)clockNowUnix());
+    }
+
     // Rain counter reset requested from the gateway (write 0x5A to station register 24578)
     if (rainResetPending) {
       rainResetPending = 0;
       rainResetOn = 1;
       sendOutputState(RAIN_RESET_ELEMENT, 1.0f);   // output on: the gateway shows it on
       int wr = modbusWriteReg(WS_SLAVE_ID, STATION_RAIN_RESET_REG, STATION_RAIN_RESET_VALUE);
-      chprintf(CONSOLE, "rain reset: %s (%d)\r\n", (wr == 0) ? "done" : "FAILED", wr);
+      DBG_LOG(DBG_RAIN, "rain reset: %s (%d)\r\n", (wr == 0) ? "done" : "FAILED", wr);
       chThdSleepMilliseconds(RAIN_RESET_HOLD_MS);
       rainResetOn = 0;
       sendOutputState(RAIN_RESET_ELEMENT, 0.0f);   // output off again
@@ -414,7 +423,7 @@ int main(void) {
     // Weather station poll
     int rs = modbusReadRegs(WS_SLAVE_ID, WS_FUNC_INPUT_REGS, WS_START_ADDR, WS_QTY, wsRegs);
     if (rs == 0) {
-      if (pollCount % pollsPerRadio == 0) {  // print the full set once per radio cycle
+      if (DBG_STATION && (pollCount % pollsPerRadio == 0)) {  // full register set once per radio cycle
         chprintf(CONSOLE, "station:");
         for (uint8_t i = 0; i < WS_QTY; i++) {
           chprintf(CONSOLE, " [%u]=%d", WS_START_ADDR + i, (int16_t)wsRegs[i]);
@@ -422,7 +431,7 @@ int main(void) {
         chprintf(CONSOLE, "\r\n");
       }
     } else {
-      chprintf(CONSOLE, "station read failed: %d, rx %u bytes\r\n", rs, (unsigned)modbusLastCount);
+      DBG_LOG(DBG_STATION, "station read failed: %d, rx %u bytes\r\n", rs, (unsigned)modbusLastCount);
     }
     // Rolling rain totals: every good read (about every 2 s) adds to the hourly buckets
     if (rs == 0) {
@@ -432,6 +441,7 @@ int main(void) {
     // Radio update, once per RADIO_PERIOD_MS
     if (pollCount % pollsPerRadio == 0) {
       int8_t p = sendPing();
+      DBG_LOG(DBG_RADIO, "ping %s\r\n", (p == RF69_RSLT_OK) ? "acked" : "NO ACK");
       if (rs == 0) {
         // Register index = address - WS_START_ADDR (see config.h)
         float temp  = (int16_t)wsRegs[505 - WS_START_ADDR] * 0.1f;   // 0.1 °C, signed
@@ -460,8 +470,7 @@ int main(void) {
         int8_t v9 = RF69_RSLT_OK;
         if (rfm69LastAckValid) v9 = sendValue(9, (float)rfm69LastAckRssi);
         // chprintf has no float support here, so print the integer values
-        chprintf(CONSOLE, "ping %s; T %d (0.1C) H %d (0.1%%) P %d hPa I %d lux W %d (0.1 m/s) D %d deg R %d (0.1 mm) 24h %d 72h %d (0.1 mm) RSSI %d dBm: %s %s %s %s %s %s %s %s %s\r\n",
-                 (p == RF69_RSLT_OK) ? "acked" : "NO ACK",
+        DBG_LOG(DBG_VALUES, "values; T %d (0.1C) H %d (0.1%%) P %d hPa I %d lux W %d (0.1 m/s) D %d deg R %d (0.1 mm) 24h %d 72h %d (0.1 mm) RSSI %d dBm: %s %s %s %s %s %s %s %s %s\r\n",
                  (int)(temp * 10), (int)(hum * 10), (int)press, (int)lux,
                  (int)(wind * 10), (int)windDir, (int)(rainMm * 10),
                  (int)(rain24 * 10), (int)(rain72 * 10), (int)rfm69LastAckRssi,
@@ -474,8 +483,7 @@ int main(void) {
         // Output state, every cycle, so the gateway and Home Assistant always know it
         (void)sendOutputState(RAIN_RESET_ELEMENT, rainResetOn ? 1.0f : 0.0f);
       } else {
-        chprintf(CONSOLE, "ping %s; no station data, values not sent\r\n",
-                 (p == RF69_RSLT_OK) ? "acked" : "NO ACK");
+        DBG_LOG(DBG_STATION, "no station data, values not sent\r\n");
       }
     }
 

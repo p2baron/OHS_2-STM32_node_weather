@@ -1,10 +1,9 @@
 /*
  * clock.h - wall clock for the node, synced from the gateway's time beacon.
  *
- * No RTC: the node keeps the Unix time from the last beacon plus the ChibiOS
- * system tick. The gateway sends a beacon once an hour, so the drift is only
- * a few seconds at most. After a reboot the clock is unknown until the next
- * beacon arrives (within an hour).
+ * The time is kept in the STM32 hardware RTC (RTCD1). Each beacon sets it.
+ * After a reboot the clock is unknown until the next beacon arrives (within
+ * an hour).
  */
 #ifndef CLOCK_H_
 #define CLOCK_H_

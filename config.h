@@ -27,4 +27,15 @@
 #define WS_POLL_MS        2000   // how often the station is read
 #define RADIO_PERIOD_MS  10000   // how often the radio sends (must be a multiple of WS_POLL_MS)
 
+// Serial debug output: console is USART1 (PA9 TX, PA10 RX), 115200 8N1.
+// Set a group to 1 to print its lines, 0 to hide them. Errors in a group
+// are printed with the group.
+#define DBG_BOOT     1   // startup, AES state, settings load/save, flash errors
+#define DBG_CONF     1   // register records from the gateway ('R'), conf sent
+#define DBG_RADIO    0   // every received packet, ping acknowledged or not
+#define DBG_STATION  0   // station read failures, full register dump each radio cycle
+#define DBG_VALUES   0   // one line per radio cycle: all values, sent ok/NO ACK, rain totals
+#define DBG_CLOCK    1   // gateway time beacon, node time once a minute
+#define DBG_RAIN     1   // rain reset (output 10) on/off and result
+
 #endif /* CONFIG_H_ */

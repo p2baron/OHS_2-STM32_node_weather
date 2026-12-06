@@ -2,19 +2,34 @@
 
 ChibiOS firmware for an OHS weather station node. It reads a Halisense UWS-SDTHAIR
 weather station over RS485 (Modbus RTU) and sends the readings over RFM69 (868 MHz)
-to the OHS gateway, which forwards them to Home Assistant.
+to the OHS gateway. The gateway forwards them to MQTT and Home Assistant.
 
-Current state: **radio-only test build**. It registers a test sensor with the gateway,
-answers registration requests, and sends a ping and an uptime value every 30 s.
-The RS485 reader and the temperature/humidity sensor are not added yet.
+Sensors and functions sent to the gateway:
 
-Design decisions are in the OHS project planning notes (`docs/PLANNING.md`).
+| Element | Function | Source |
+|---|---|---|
+| 0 | Temperature (°C) | station register 505 (0.1 °C) |
+| 1 | Humidity (%) | station register 504 (0.1 %RH) |
+| 2 | Pressure (hPa) | station register 509 |
+| 3 | Illuminance (lux) | station register 512 (lux / 100, sent as lux) |
+| 4 | Wind speed (m/s) | station register 500 (0.1 m/s) |
+| 5 | Wind direction (°) | station register 503 |
+| 6 | Rain total (mm) | station register 513 (0.1 mm), running total |
+| 7 | Rain 24 h (mm) | calculated on the node from hourly buckets |
+| 8 | Rain 72 h (mm) | calculated on the node from hourly buckets |
+| 9 | Signal strength (dBm) | RSSI of the gateway's last ACK |
+| 10 | Rain reset (output) | the gateway switch turns it on; the node writes the reset |
+
+Rain 24 h and 72 h are rolling totals. They are only counted while the clock is
+synced (see Time below).
 
 ## Hardware
 
 - STM32 Radio Node Mini V1.0 (STM32F103C8T6), RFM69HCW 868 MHz module.
 - Radio: SPI1 (PA4 NSS, PA5 SCK, PA6 MISO, PA7 MOSI), IRQ on PA3.
-- Console: USART2 on PA2 (TX), 115200 baud.
+- Console (debug output): USART1 on PA9 (TX) and PA10 (RX), 115200 8N1.
+- Weather station (Modbus RTU, 4800 8N1, slave 1): USART3 on PB10 (TX) and PB11 (RX).
+- Status LED on PC13.
 
 ## Radio addressing
 
@@ -28,6 +43,21 @@ Design decisions are in the OHS project planning notes (`docs/PLANNING.md`).
 
 The gateway lists this node as address 25 (`senderId + RADIO_UNIT_OFFSET`).
 
+Packets sent by the node: `R` (register records, at start-up and on request), `C` (ping,
+every radio cycle), `S` (sensor values, 6 bytes each), `O` (output state, every cycle).
+The gateway sends back `T` (time beacon, every hour) and `I` (output command, for the
+rain reset).
+
+## Time
+
+The node has no time source of its own. It sets its STM32 hardware RTC (LSE crystal)
+from the gateway's `T` beacon and reads the time from the RTC. The RTC keeps counting
+between beacons. After a reboot the time is unknown until the first beacon arrives
+(up to one hour).
+
+The beacon carries the gateway's local time (its timezone offset is added). This is a
+known, accepted choice: node times are shown as local time, so they are not UTC.
+
 ## Building
 
 Needs `arm-none-eabi-gcc` and a checkout of
@@ -38,15 +68,17 @@ contains the `OHS_STM32_F103_MINI` board files.
 make CHIBIOS=/path/to/ChibiOS_21.11.x
 ```
 
+## Flashing
+
 Flash `build/ch.bin` to `0x08000000` with an ST-Link:
 
 ```bash
-st-flash write build/ch.bin 0x08000000
+st-flash --connect-under-reset write build/ch.bin 0x08000000
 ```
 
 ## Encryption key
 
-The gateway key is not stored in this repo. Create `secrets.h` from the example:
+The radio key is not stored in this repo. Create `secrets.h` from the example:
 
 ```bash
 cp secrets.h.example secrets.h
@@ -56,9 +88,31 @@ cp secrets.h.example secrets.h
 `secrets.h` is git-ignored. Without it the build compiles but the radio is not encrypted,
 and a warning is printed to the console.
 
+## Debug output
+
+The console prints in groups. Each group is a switch in `config.h`; set it to 1 to see
+its lines, 0 to hide them.
+
+| Switch | Default | Shows |
+|---|---|---|
+| `DBG_BOOT` | 1 | Start-up banner, AES state, settings saved/restored, flash errors |
+| `DBG_CONF` | 1 | Register records received from the gateway, `conf sent` |
+| `DBG_RADIO` | 0 | Every received packet, `ping acked` / `NO ACK` |
+| `DBG_STATION` | 0 | Station read failures, full register dump each radio cycle |
+| `DBG_VALUES` | 0 | One line per radio cycle: all values, sent ok / NO ACK, rain totals, RSSI |
+| `DBG_CLOCK` | 1 | Gateway time beacon (`clock: gateway time …`), `node time` once a minute |
+| `DBG_RAIN` | 1 | Rain reset result |
+
+The output-state packets and the gateway's control messages have no line of their own;
+check them in Home Assistant.
+
 ## Layout
 
-- `main.c` – application: radio setup, registration, test values.
-- `config.h` – addresses, network, registration and timing constants.
+- `main.c` – application: radio, station polling, rain reset, debug output.
+- `config.h` – addresses, network, station mapping, timing and debug switches.
+- `source/clock.*` – clock from the gateway beacon, kept in the hardware RTC.
+- `source/modbus.*` – Modbus RTU master for the weather station.
+- `source/rain.*` – hourly rain buckets and the 24 h / 72 h totals.
 - `source/rfm69*.{c,h}` – RFM69 driver, copied from the OHS fingerprint node.
 - `cfg/` – ChibiOS HAL/RT configuration, copied from the OHS fingerprint node.
+- `uart_test/` – small USART test program.
